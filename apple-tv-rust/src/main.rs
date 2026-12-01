@@ -4,9 +4,10 @@ mod opack;
 use mdns_sd::{IfKind, ServiceDaemon, ServiceEvent};
 use serde::Deserialize;
 use std::{
+    collections::BTreeMap,
     fs,
     io::{self, Read},
-    net::Ipv4Addr,
+    net::{Ipv4Addr, SocketAddrV4},
     os::unix::fs::PermissionsExt,
     process::ExitCode,
     time::{Duration, Instant},
@@ -18,7 +19,7 @@ const PROFILE: &str = "/var/lib/homebridge/exit-companion.json";
 
 #[derive(Deserialize)]
 struct Profile {
-    address: Ipv4Addr,
+    address: Option<Ipv4Addr>,
     credentials: String,
 }
 
@@ -49,7 +50,7 @@ fn load(path: Option<&str>) -> Result<Profile> {
     }
 }
 
-fn discover(address: Ipv4Addr) -> Result<u16> {
+fn discover(hint: Option<Ipv4Addr>) -> Result<Vec<SocketAddrV4>> {
     let daemon = ServiceDaemon::new().map_err(|_| "could not start Apple TV mDNS discovery")?;
     daemon
         .disable_interface(IfKind::IPv6)
@@ -57,24 +58,46 @@ fn discover(address: Ipv4Addr) -> Result<u16> {
     let events = daemon
         .browse("_companion-link._tcp.local.")
         .map_err(|_| "could not browse for Apple TV Companion")?;
-    let deadline = Instant::now() + Duration::from_secs(4);
-    let result = loop {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut peers = BTreeMap::new();
+    loop {
         let time = deadline.saturating_duration_since(Instant::now());
         if time.is_zero() {
-            break Err("paired Apple TV did not advertise Companion");
+            break;
         }
         match events.recv_timeout(time) {
-            Ok(ServiceEvent::ServiceResolved(service))
-                if service.get_addresses_v4().contains(&address) && service.port != 0 =>
-            {
-                break Ok(service.port);
+            Ok(ServiceEvent::ServiceResolved(service)) if service.port != 0 => {
+                let apple_tv = service
+                    .get_property_val_str("rpMd")
+                    .is_some_and(|model| model.starts_with("AppleTV"));
+                for address in service
+                    .get_addresses_v4()
+                    .iter()
+                    .filter(|ip| ip.is_private())
+                {
+                    let endpoint = SocketAddrV4::new(*address, service.port);
+                    peers
+                        .entry(endpoint)
+                        .and_modify(|seen| *seen |= apple_tv)
+                        .or_insert(apple_tv);
+                }
             }
             Ok(_) => {}
-            Err(_) => break Err("paired Apple TV did not advertise Companion"),
+            Err(_) => break,
         }
-    };
+    }
     let _ = daemon.shutdown();
-    result
+    let mut peers: Vec<_> = peers.into_iter().collect();
+    peers.sort_by_key(|(peer, apple_tv)| (Some(*peer.ip()) != hint, !apple_tv));
+    let endpoints: Vec<_> = peers
+        .into_iter()
+        .take(6)
+        .map(|(endpoint, _)| endpoint)
+        .collect();
+    if endpoints.is_empty() {
+        return Err("no private Apple TV Companion endpoints advertised");
+    }
+    Ok(endpoints)
 }
 
 fn run() -> Result<()> {
@@ -84,12 +107,15 @@ fn run() -> Result<()> {
         return Err("expected Apple TV check or sleep");
     }
     let profile = load(args.next().as_deref())?;
-    if !profile.address.is_private() || args.next().is_some() {
+    if profile.address.is_some_and(|ip| !ip.is_private()) || args.next().is_some() {
         return Err("expected paired Apple TV on the LAN");
     }
     let pairing = companion::Credentials::parse(&profile.credentials)?;
-    let endpoint = (profile.address, discover(profile.address)?).into();
-    let mut device = companion::Client::connect(endpoint, &pairing)?;
+    let endpoints = discover(profile.address)?;
+    let mut device = endpoints
+        .into_iter()
+        .find_map(|endpoint| companion::Client::connect(endpoint.into(), &pairing).ok())
+        .ok_or("no advertised Companion endpoint verified against the existing pairing")?;
     device.identify(&pairing)?;
     if action == "sleep" {
         device.sleep()?;

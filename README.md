@@ -6,7 +6,7 @@ Control selected household devices over the LAN from a small Linux host or Keene
 | --- | --- |
 | [Royal Clima / AC Freedom](ac-freedom-rust/) | Local Broadlink UDP state and control for the tested Royal Clima Sparta |
 | [Xiaomi Air Purifier 4](purifier-rust/) | Local miIO power, modes, speed, PM2.5, temperature, humidity and filter reporting for `xiaomi.airp.mp4` |
-| [Apple TV Companion](apple-tv-rust/) | Verifies an existing Companion pairing and sends sleep |
+| [Apple TV Companion](apple-tv-rust/) | Discovers Apple TV on the LAN, verifies its Companion pairing and sends sleep |
 | [Exit scene timer](scene-rust/) | Runs Apple TV sleep and a delayed authorized intercom command on the original chroot layout |
 | [HomeKit bridge](main-hap-rust/) | Reuses the original HAP graph, accessory IDs and controller pairings |
 
@@ -36,7 +36,7 @@ cargo build --locked --release --manifest-path purifier-rust/Cargo.toml
 ./purifier-rust/target/release/kn1012-purifier status /private/path/purifier.json
 ```
 
-For Apple TV, create a mode-`0600` JSON file with `address` (private IPv4) and `credentials` (the Companion credential string from your existing pairing, for example from [pyatv](https://github.com/postlund/pyatv)). Use `check` to verify the pairing before using `sleep`.
+For Apple TV, create a mode-`0600` JSON file with `credentials` (the Companion credential string from your existing pairing, for example from [pyatv](https://github.com/postlund/pyatv)). An optional private IPv4 `address` gives a previously known address priority. The driver discovers current endpoints with Bonjour and verifies them against the pairing. Use `check` to verify it before using `sleep`.
 
 ```sh
 cargo build --locked --release --manifest-path apple-tv-rust/Cargo.toml
@@ -57,7 +57,7 @@ node main-hap-rust/export.cjs capture /path/to/homebridge/state \
 
 The exporter expects Homebridge 2.5.0 and the matching HAP-NodeJS installation. It validates the graph against the published configuration. Back up the pairing data, stop the old server and use `kn1012-home serve LAYOUT PERSIST LAN_IP` on the same private LAN address and TCP port 52163. The bridge expects the device executables at `/opt/homebridge/local-devices/` and the exit executable at `/opt/homebridge/exit-scene/` inside the deployment root. Change these locations in [the driver wiring](main-hap-rust/src/devices.rs) if your layout differs.
 
-The timer uses `/var/lib/homebridge/exit-scene.json` and a configured Ufanet relay. Run `kn1012-exit-scene check` for a door permission dry run. Test a real door command separately with the owner at the door. The timer verifies command acknowledgement. Physical door position is out of band.
+The timer waits 23 seconds before sending an open command. It uses `/var/lib/homebridge/exit-scene.json` and a configured [Ufanet relay](https://github.com/rshagiev/ufanet-homekit-rs). Run `kn1012-exit-scene check` for a door permission dry run. Test a real door command separately with the owner at the door. The timer verifies command acknowledgement. Physical door position is out of band.
 
 ## Build and test
 

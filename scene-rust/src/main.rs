@@ -10,7 +10,7 @@ use std::{
 };
 
 const PROFILE_PATH: &str = "/var/lib/homebridge/exit-scene.json";
-const DOOR_DELAY: Duration = Duration::from_secs(28);
+const DOOR_DELAY: Duration = Duration::from_secs(23);
 const MAX_LATENESS: Duration = Duration::from_secs(3);
 const COOLDOWN: Duration = Duration::from_secs(60);
 
@@ -245,15 +245,15 @@ mod tests {
         let mut timer = Timer::default();
         assert!(timer.start(start));
         assert!(!timer.start(start + Duration::from_secs(10)));
-        assert!(timer.expire(start + Duration::from_secs(27)).is_none());
+        assert!(timer.expire(start + Duration::from_millis(22_999)).is_none());
         assert!(matches!(
-            timer.expire(start + Duration::from_secs(28)),
+            timer.expire(start + Duration::from_secs(23)),
             Some(Expiry::Open(_))
         ));
         assert!(!timer.start(start + Duration::from_secs(59)));
         assert!(timer.start(start + Duration::from_secs(60)));
         assert!(timer.cancel());
-        assert!(timer.expire(start + Duration::from_secs(88)).is_none());
+        assert!(timer.expire(start + Duration::from_secs(83)).is_none());
     }
 
     #[test]
@@ -262,7 +262,7 @@ mod tests {
         let mut timer = Timer::default();
         assert!(timer.start(start));
         assert!(matches!(
-            timer.expire(start + Duration::from_secs(32)),
+            timer.expire(start + Duration::from_secs(27)),
             Some(Expiry::Stale)
         ));
         assert!(timer.pending.is_none());
